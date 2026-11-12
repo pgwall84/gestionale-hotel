@@ -251,12 +251,15 @@ export default function PaginaPlanningTariffe() {
 
   // ── Doppio click prezzo ─────────────────────────────────────────────
   async function salvaPrezzoGiorno(tipoId, trattamento, data, prezzo) {
+    // prezzo === null = cella svuotata: il backend azzera l'override e il
+    // giorno torna al prezzo calcolato (fix 12/11/2026: prima non c'era modo
+    // di farlo dall'interfaccia).
     const ok = await salvaConConferma(
       { tipo_camera_id: tipoId, trattamento, data_da: data, data_a: data, prezzo_notte: prezzo, canale: canale === 'beds24' ? 'beds24' : undefined },
       v => `Il prezzo ${prezzo}€ esce dal range dichiarato (${v[0]?.minimo ?? '—'}–${v[0]?.massimo ?? '—'}€). Confermi comunque?`
     );
     if (ok) {
-      setUltimaModifica(u => ({ ...u, [chiaveRiga(tipoId, trattamento)]: { dataIso: data, valore: prezzo } }));
+      if (prezzo !== null) setUltimaModifica(u => ({ ...u, [chiaveRiga(tipoId, trattamento)]: { dataIso: data, valore: prezzo } }));
       setCellaInModifica(null);
       caricaGriglie();
     }
@@ -385,6 +388,7 @@ export default function PaginaPlanningTariffe() {
     const campiSelezionati = [...drawerForm.campi];
     for (const campoId of campiSelezionati) {
       const c = CAMPI_DRAWER.find(x => x.id === campoId);
+      if (campoId === 'prezzo' && drawerForm.valori.prezzo_reset) continue; // ripristino: nessun valore richiesto
       if (c.tipo === 'numero' && (drawerForm.valori[campoId] === undefined || drawerForm.valori[campoId] === '')) {
         setErrore(`Inserisci un valore per "${c.nome}".`);
         return;
@@ -396,7 +400,7 @@ export default function PaginaPlanningTariffe() {
     const conViolazioni = [];
     for (const { tipoId, trattamento } of combinazioni) {
       const body = { tipo_camera_id: tipoId, trattamento, data_da: drawerForm.dataInizio, data_a: drawerForm.dataFine, confermato: false, canale: canale === 'beds24' ? 'beds24' : undefined };
-      if (campiSelezionati.includes('prezzo')) body.prezzo_notte = Number(drawerForm.valori.prezzo);
+      if (campiSelezionati.includes('prezzo')) body.prezzo_notte = drawerForm.valori.prezzo_reset ? null : Number(drawerForm.valori.prezzo);
       if (campiSelezionati.includes('min_stay')) body.min_stay = drawerForm.valori.min_stay === '' || drawerForm.valori.min_stay == null ? null : Number(drawerForm.valori.min_stay);
       if (campiSelezionati.includes('chiuso_arrivo')) body.chiuso_arrivo = !!drawerForm.valori.chiuso_arrivo;
       if (campiSelezionati.includes('chiuso_partenza')) body.chiuso_partenza = !!drawerForm.valori.chiuso_partenza;
@@ -576,7 +580,12 @@ export default function PaginaPlanningTariffe() {
                                                onChange={e => setValoreInModifica(e.target.value)}
                                                onBlur={() => {
                                                  const v = valoreInModifica.trim();
-                                                 if (v === '' || Number(v) === cella.prezzo) { setCellaInModifica(null); return; }
+                                                 if (v === '') {
+                                                   if (cella.sovrascritto) salvaPrezzoGiorno(tipoId, tr.id, di, null);
+                                                   else setCellaInModifica(null);
+                                                   return;
+                                                 }
+                                                 if (Number(v) === cella.prezzo) { setCellaInModifica(null); return; }
                                                  salvaPrezzoGiorno(tipoId, tr.id, di, Number(v));
                                                }}
                                                onKeyDown={e => {
@@ -804,9 +813,19 @@ export default function PaginaPlanningTariffe() {
                 <div key={c.id} className="mb-3">
                   <label className="block text-xs font-medium mb-1.5">{c.nome}</label>
                   {c.tipo === 'numero' ? (
-                    <input type="number" value={drawerForm.valori[c.id] ?? ''}
-                           onChange={e => setDrawerForm(f => ({ ...f, valori: { ...f.valori, [c.id]: e.target.value } }))}
-                           className="block w-full px-2.5 py-1.5 rounded-lg text-sm" style={{ border: '1px solid var(--border)' }} />
+                    <>
+                      <input type="number" value={drawerForm.valori[c.id] ?? ''}
+                             disabled={c.id === 'prezzo' && !!drawerForm.valori.prezzo_reset}
+                             onChange={e => setDrawerForm(f => ({ ...f, valori: { ...f.valori, [c.id]: e.target.value } }))}
+                             className="block w-full px-2.5 py-1.5 rounded-lg text-sm" style={{ border: '1px solid var(--border)' }} />
+                      {c.id === 'prezzo' && (
+                        <label className="flex items-center gap-2 mt-2 text-xs">
+                          <input type="checkbox" checked={!!drawerForm.valori.prezzo_reset}
+                                 onChange={e => setDrawerForm(f => ({ ...f, valori: { ...f.valori, prezzo_reset: e.target.checked, prezzo: e.target.checked ? '' : f.valori.prezzo } }))} />
+                          Ripristina il prezzo calcolato (cancella i prezzi impostati a mano nel periodo)
+                        </label>
+                      )}
+                    </>
                   ) : (
                     <div className="flex gap-1.5">
                       <button type="button" onClick={() => setDrawerForm(f => ({ ...f, valori: { ...f.valori, [c.id]: false } }))}
