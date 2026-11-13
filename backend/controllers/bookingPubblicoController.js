@@ -76,6 +76,22 @@ function normalizzaComposizioneOspiti(adultiInput, bambiniEtaInput) {
 
 const TRATTAMENTI_VALIDI = ['bb', 'mezza_pensione', 'pensione_completa'];
 
+// Filtro "capienza più piccola che basta" (13/11/2026, deciso con Marco):
+// con 2 ospiti si mostrano solo i tipi da 2 posti (non Tripla/Quadrupla),
+// con 3 la Tripla e così via. Se il livello più piccolo non ha nulla di
+// vendibile (occupato, stop-sell, senza prezzo) si sale al livello
+// successivo, così la ricerca non resta vuota. Eccezione: con 1 solo ospite
+// si mostrano anche i tipi da 2 posti (Matrimoniale piccola come alternativa
+// alla Singola). Va applicata DOPO il calcolo prezzi, sui soli tipi vendibili.
+// capienza_max null = nessun limite, trattato come il livello più alto.
+function filtraPerCapienzaMinima(tipi, ospitiChePesanoSuCapienza) {
+  if (tipi.length === 0) return tipi;
+  const cap = (t) => (t.capienza_max == null ? Infinity : t.capienza_max);
+  const minima = Math.min(...tipi.map(cap));
+  const soglia = ospitiChePesanoSuCapienza <= 1 ? Math.max(minima, 2) : minima;
+  return tipi.filter((t) => cap(t) <= soglia);
+}
+
 // GET /api/booking-pubblico/disponibilita?data_arrivo=&data_partenza=&adulti=&bambini_eta=
 // Ritorna i tipi camera con almeno una camera attiva libera nell'intervallo
 // richiesto, con il prezzo totale dal motore tariffe (modulo 2.2). Il
@@ -174,7 +190,8 @@ async function disponibilita(req, res) {
       })
     );
 
-    res.json(tipiConPrezzo.filter(t => t && t.prezzi.bb !== null));
+    const vendibili = tipiConPrezzo.filter(t => t && t.prezzi.bb !== null);
+    res.json(filtraPerCapienzaMinima(vendibili, ospitiChePesanoSuCapienza));
   } catch (err) {
     console.error('disponibilita booking pubblico error:', err);
     res.status(500).json({ error: 'Errore interno' });
@@ -533,4 +550,4 @@ async function configurazione(req, res) {
   res.json({ percentuale_caparra: PERCENTUALE_CAPARRA, provider: nomeProviderAttivo() });
 }
 
-module.exports = { disponibilita, disponibilitaMese, prenota, terminiCancellazione, configurazione, CANALE_ORIGINE_BOOKING_ENGINE, MINUTI_VALIDITA_HOLD, PERCENTUALE_CAPARRA };
+module.exports = { filtraPerCapienzaMinima, disponibilita, disponibilitaMese, prenota, terminiCancellazione, configurazione, CANALE_ORIGINE_BOOKING_ENGINE, MINUTI_VALIDITA_HOLD, PERCENTUALE_CAPARRA };
