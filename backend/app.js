@@ -71,12 +71,23 @@ app.use(helmet({
 }));
 app.use(cookieParser());
 
-app.use(cors({
+const corsGestionale = cors({
   origin: process.env.NODE_ENV === 'production'
     ? process.env.FRONTEND_URL
     : true,
   credentials: true,
-}));
+});
+// Fix 13/11/2026 ("Failed to fetch" su POST /prenota dal sito in produzione):
+// questo CORS globale rispondeva da solo al preflight OPTIONS con
+// Access-Control-Allow-Origin = FRONTEND_URL, prima che la richiesta
+// arrivasse al CORS dedicato di routes/bookingPubblico.js (SITO_HOTEL_ORIGINS).
+// Le GET passavano perché il middleware del router sovrascrive l'header
+// sulla risposta vera, il POST con JSON no (richiede preflight). Le route
+// del booking pubblico gestiscono il proprio CORS: qui si saltano.
+app.use((req, res, next) => {
+  if (req.path.startsWith('/api/booking-pubblico')) return next();
+  return corsGestionale(req, res, next);
+});
 
 // Webhook Stripe (Booking Engine Diretto, modulo 19/08/2026) — DEVE stare
 // prima di express.json() globale: la route legge il body grezzo
