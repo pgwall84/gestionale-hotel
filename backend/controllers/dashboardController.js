@@ -1,6 +1,7 @@
 const pool = require('../config/db');
 const { LABEL_LUOGO } = require('./manutenzioneController');
 const { fuoriSoglia } = require('./registroHaccpController');
+const coperturaTariffe = require('../lib/coperturaTariffe');
 
 // Alloggiati Web: invii scaduti o ancora in coda (Fase C, 14/08/2026).
 // Diverso dall'alert "documento incompleto" (quello è readiness PRIMA
@@ -401,6 +402,17 @@ async function alert(req, res) {
         category: 'Manutenzione',
         link: '/manutenzione',
       });
+    }
+
+    // ── Tariffe: notti dei prossimi 12 mesi senza prezzo (13/12/2026) ─────────
+    // Solo admin/titolare. Mai in attesa del calcolo (lento): usa la cache e,
+    // se scaduta, ne avvia uno in background — il primo caricamento dopo un
+    // riavvio può quindi non mostrare l'avviso, il successivo sì.
+    if (['admin', 'titolare'].includes(req.utente?.ruolo)) {
+      const cop = coperturaTariffe.copertaDaCache();
+      if (cop.scaduta) coperturaTariffe.aggiornaInBackground();
+      const avvisoTariffe = coperturaTariffe.alertDaDati(cop.dati);
+      if (avvisoTariffe) alerts.push(avvisoTariffe);
     }
 
     // Ordina per gravità (16/08/2026, punto 1 evolutiva dashboard): finora

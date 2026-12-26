@@ -38,6 +38,7 @@ import api from '@/lib/api';
 import CampoData from '@/components/ui/CampoData';
 import SchedaPrezzoTipologia from '@/components/tariffe/SchedaPrezzoTipologia';
 import SchedaTrattamento from '@/components/tariffe/SchedaTrattamento';
+import SezioneCopertura from '@/components/tariffe/SezioneCopertura';
 
 const RUOLI_LETTURA = ['admin', 'titolare', 'receptionist'];
 
@@ -93,6 +94,9 @@ export default function PaginaTariffe() {
   const [regoleTutte, setRegoleTutte] = useState([]);
   const [supplementiTutti, setSupplementiTutti] = useState([]);
   const [caricamento, setCaricamento] = useState(true);
+  // Contatore dei caricamenti del listino: la sezione Copertura si ricalcola
+  // quando cambia (dopo ogni modifica di prezzi, periodi o supplementi).
+  const [versioneListino, setVersioneListino] = useState(0);
   const [errore, setErrore] = useState('');
   const [successo, setSuccesso] = useState('');
 
@@ -117,6 +121,7 @@ export default function PaginaTariffe() {
       setTariffeTutte(resTariffe.data);
       setRegoleTutte(resRegole.data);
       setSupplementiTutti(resSupplementi.data);
+      setVersioneListino(v => v + 1);
     } catch (err) {
       setErrore(err.message || 'Errore nel caricamento.');
     } finally {
@@ -149,6 +154,8 @@ export default function PaginaTariffe() {
         <p className="text-center py-12 text-sm" style={{ color: 'var(--muted-foreground)' }}>Caricamento...</p>
       ) : (
         <div className="flex flex-col gap-6">
+          <SezioneCopertura versione={versioneListino} onErrore={setErrore} />
+
           <SezionePrezziTipologia
             tipiCamera={tipiCamera}
             periodiStagionali={periodiStagionali}

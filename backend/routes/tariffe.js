@@ -7,10 +7,12 @@ const express = require('express');
 const router = express.Router();
 const { verificaToken, richiedeAzione } = require('../middleware/auth');
 const ctrl = require('../controllers/tariffeController');
+const ctrlCopertura = require('../controllers/coperturaTariffeController');
 
 router.use(verificaToken);
 
 router.get('/calcola', richiedeAzione('tariffe', 'lettura'),   ctrl.calcola);
+router.get('/copertura', richiedeAzione('tariffe', 'lettura'), ctrlCopertura.copertura);
 router.get('/',        richiedeAzione('tariffe', 'lettura'),   ctrl.lista);
 router.post('/',       richiedeAzione('tariffe', 'scrittura'), ctrl.crea);
 router.patch('/:id',   richiedeAzione('tariffe', 'scrittura'), ctrl.aggiorna);
