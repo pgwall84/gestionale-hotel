@@ -67,9 +67,24 @@ const bookingScritturaRateLimit = rateLimit({
   },
 });
 
+// Audit sicurezza 26/12/2026: ogni POST /prenota crea un hold reale di 15
+// minuti su una camera. Il bucket "scrittura" (30/15min) lascia a un solo IP
+// la possibilità di bloccare tutte le camere vendibili: limite dedicato più
+// stretto, in aggiunta a quello generale.
+const bookingPrenotaRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: process.env.NODE_ENV === 'production' ? 8 : 1000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    console.warn(`[rate-limit] booking prenota bloccato — IP ${req.ip}, ${new Date().toISOString()}`);
+    res.status(429).json({ error: 'Troppe richieste. Riprova tra qualche minuto.' });
+  },
+});
+
 router.get('/disponibilita', bookingLetturaRateLimit, ctrl.disponibilita);
 router.get('/disponibilita-mese', bookingLetturaRateLimit, ctrl.disponibilitaMese);
-router.post('/prenota', bookingScritturaRateLimit, ctrl.prenota);
+router.post('/prenota', bookingPrenotaRateLimit, bookingScritturaRateLimit, ctrl.prenota);
 router.get('/termini-cancellazione', bookingLetturaRateLimit, ctrl.terminiCancellazione);
 router.get('/configurazione', bookingLetturaRateLimit, ctrl.configurazione);
 router.post('/completa-pagamento-nexi', bookingScritturaRateLimit, ctrlPagamentoNexi.completaPagamentoNexi);

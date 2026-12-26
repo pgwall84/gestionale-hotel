@@ -24,6 +24,7 @@ const { providerAttivo, nomeProviderAttivo } = require('../lib/payments');
 // per le prenotazioni in arrivo dai canali OTA. Best-effort: non lancia
 // mai, vedi beds24PushDisponibilita.js.
 const { pushDisponibilitaImmediata } = require('../lib/beds24PushDisponibilita');
+const { validaPrenotazionePubblica } = require('../utils/validaPrenotazionePubblica');
 // Le colonne data_arrivo/data_partenza tornano da pg come oggetti Date —
 // stesso helper già in uso in beds24SyncController.js per la stessa ragione.
 function isoData(valore) {
@@ -74,6 +75,7 @@ function normalizzaComposizioneOspiti(adultiInput, bambiniEtaInput) {
   };
 }
 
+const MAX_HOLD_APERTI_PER_EMAIL = 3;
 const TRATTAMENTI_VALIDI = ['bb', 'mezza_pensione', 'pensione_completa'];
 
 // Filtro "capienza più piccola che basta" (13/11/2026, deciso con Marco):
@@ -271,17 +273,18 @@ async function disponibilitaMese(req, res) {
 // il vincolo excl_soggiorni_camera_overlap a livello DB, tradotto in 409 da
 // gestisciConflittoCamera).
 async function prenota(req, res) {
-  const { tipo_camera_id, data_arrivo, data_partenza, adulti, bambini_eta, trattamento, nome, cognome, email, telefono } = req.body;
+  // Audit sicurezza 26/12/2026: validazione di forma centralizzata in
+  // utils/validaPrenotazionePubblica.js (date reali e non nel passato,
+  // massimo 30 notti, adulti 1-10, massimo 10 bambini, email con formato,
+  // lunghezze massime). Il prezzo non arriva mai dal client.
+  const oggiIso = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Rome' });
+  const validazione = validaPrenotazionePubblica(req.body, oggiIso);
+  if (validazione.errore) {
+    return res.status(400).json({ error: validazione.errore });
+  }
+  const { tipoId: tipo_camera_id, nome, cognome, email, telefono } = validazione.dati;
+  const { data_arrivo, data_partenza, adulti, bambini_eta, trattamento } = req.body;
 
-  if (!tipo_camera_id || !data_arrivo || !data_partenza) {
-    return res.status(400).json({ error: 'tipo_camera_id, data_arrivo e data_partenza sono obbligatori.' });
-  }
-  if (data_partenza <= data_arrivo) {
-    return res.status(400).json({ error: 'data_partenza deve essere successiva a data_arrivo.' });
-  }
-  if (!nome || !cognome || !email) {
-    return res.status(400).json({ error: 'nome, cognome ed email sono obbligatori.' });
-  }
   const trattamentoValidato = trattamento || 'bb';
   if (!TRATTAMENTI_VALIDI.includes(trattamentoValidato)) {
     return res.status(400).json({ error: `trattamento non valido — valori ammessi: ${TRATTAMENTI_VALIDI.join(', ')}.` });
@@ -320,6 +323,30 @@ async function prenota(req, res) {
        WHERE canale_origine = $1 AND stato = 'opzione' AND data_scadenza_opzione < NOW()`,
       [CANALE_ORIGINE_BOOKING_ENGINE]
     );
+
+    // Audit sicurezza 26/12/2026 — due controlli che prima mancavano:
+    // (1) il tipo camera deve essere attivo (disponibilita() lo filtra, ma
+    // prenota() accettava qualunque id chiamato direttamente); (2) al
+    // massimo 3 hold aperti per la stessa email, per non poter bloccare
+    // l'inventario con richieste a vuoto (ogni hold tiene una camera 15 min).
+    const tipoAttivo = await client.query(`SELECT 1 FROM tipi_camera WHERE id = $1 AND attivo = true`, [tipo_camera_id]);
+    if (!tipoAttivo.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Questo tipo di camera non è prenotabile online.' });
+    }
+    const holdAperti = await client.query(
+      `SELECT COUNT(DISTINCT p.id)::int AS n
+       FROM prenotazioni p
+       JOIN soggiorni s ON s.prenotazione_id = p.id AND s.cancellato = false
+       JOIN ospiti o ON o.id = s.ospite_id
+       WHERE p.canale_origine = $1 AND p.stato = 'opzione'
+         AND p.data_scadenza_opzione >= NOW() AND lower(o.email) = $2`,
+      [CANALE_ORIGINE_BOOKING_ENGINE, email]
+    );
+    if (holdAperti.rows[0].n >= MAX_HOLD_APERTI_PER_EMAIL) {
+      await client.query('ROLLBACK');
+      return res.status(429).json({ error: 'Hai già diverse prenotazioni in attesa di pagamento. Completale o attendi qualche minuto.' });
+    }
 
     // Aggiornato 24/08/2026: calcolaTariffaConPlanning al posto di
     // calcolaTariffa "nuda" — stesso motore ora usato da disponibilita(),
@@ -385,7 +412,7 @@ async function prenota(req, res) {
     // aggiornati con l'ultimo dato fornito, stesso principio già in uso per
     // il telefono.
     const ospiteEsistente = await client.query(
-      `SELECT id FROM ospiti WHERE email = $1 ORDER BY id LIMIT 1`,
+      `SELECT id FROM ospiti WHERE lower(email) = $1 ORDER BY id LIMIT 1`,
       [email]
     );
     let ospiteId;
